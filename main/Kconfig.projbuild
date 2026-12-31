@@ -1,0 +1,66 @@
+menu "Smart RO Configuration"
+
+    choice RO_WIFI_SETUP
+        prompt "Wi-Fi setup"
+        default RO_WIFI_SOFTAP
+        config RO_WIFI_SOFTAP
+            bool "ESP SoftAP Provisioning"
+        config RO_WIFI_BYPASS
+            bool "Bypass provisioning"
+    endchoice
+
+    config RO_WIFI_SSID
+        string "Wi-Fi SSID"
+        depends on RO_WIFI_BYPASS
+        default ""
+
+    config RO_WIFI_PASSWORD
+        string "Wi-Fi password"
+        depends on RO_WIFI_BYPASS
+        default ""
+
+    config RO_PROV_POP
+        string "Proof of possession"
+        depends on RO_WIFI_SOFTAP
+        default "abcd1234"
+
+    config RO_FLOW_PULSES_PER_LITRE
+        int "Flow sensor pulses per litre"
+        range 1 1000000
+        default 8580
+        help
+            From Dev's reference code: flow = pulses_per_second * 2 / 286 L/min,
+            so one litre is 286 * 60 / 2 = 8580 rising edges.
+            To calibrate, collect a measured volume in a jug:
+            new value = old value * reported litres / real litres.
+
+    config RO_TDS_K_X1000
+        int "TDS calibration factor x1000"
+        range 1 100000
+        default 1000
+        help
+            1000 means 1.000. New value = old value * real ppm / reported ppm.
+
+    config RO_FLOAT_DEBOUNCE_MS
+        int "Float switch debounce (ms)"
+        range 10 60000
+        default 1000
+
+    config RO_FILTER_CAPACITY_L
+        int "Filter capacity (L)"
+        range 1 1000000
+        default 2000
+
+    config RO_RGB_LED_GPIO
+        int "RGB LED GPIO"
+        range 0 48
+        default 48
+        help
+            GPIO48 on most boards. Some clones use GPIO38.
+
+    config RO_OTA_CHECK_MINUTES
+        int "OTA check interval (minutes)"
+        range 1 10080
+        default 60
+
+endmenu

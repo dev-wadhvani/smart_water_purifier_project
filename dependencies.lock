@@ -1,0 +1,65 @@
+dependencies:
+  anedya/anedya-esp:
+    component_hash: 2deee948c18911b977218eef5a1da8b0e8beb6505d017a5743b6d77668f46b5e
+    dependencies:
+    - name: idf
+      require: private
+      version: '>=5.0'
+    source:
+      registry_url: https://components.espressif.com/
+      type: service
+    version: 0.0.16
+  espressif/json_generator:
+    component_hash: 7433f3e206d8ed81dc8335b77710a5186f36c9e8c8b5375b277d6f2b9b430496
+    dependencies: []
+    source:
+      registry_url: https://components.espressif.com
+      type: service
+    version: 2.1.0
+  espressif/led_strip:
+    component_hash: 027f68f2b57b0dca1d68dff6cc1139d9093825aa808c2bc3ca42bb2ce530fce9
+    dependencies:
+    - name: idf
+      require: private
+      version: '>=5.2'
+    source:
+      registry_url: https://components.espressif.com/
+      type: service
+    version: 3.1.1
+  espressif/mqtt:
+    component_hash: ffe3c2866ca7c7db72b93ce6103026036ad21f6fa6efe03ae68d054f2cc4e18d
+    dependencies:
+    - name: idf
+      require: private
+      version: '>=5.3'
+    source:
+      registry_url: https://components.espressif.com/
+      type: service
+    version: 1.2.0
+  espressif/network_provisioning:
+    component_hash: 870326549f936b1c1b7afbaedcecb6b11018f01692348c6b64c142ed8655d168
+    dependencies:
+    - name: espressif/json_generator
+      registry_url: https://components.espressif.com
+      require: private
+      version: ^2.0.0
+    - name: idf
+      require: private
+      version: '>=5.1'
+    source:
+      registry_url: https://components.espressif.com/
+      type: service
+    version: 1.5.0
+  idf:
+    source:
+      type: idf
+    version: 6.0.2
+direct_dependencies:
+- anedya/anedya-esp
+- espressif/led_strip
+- espressif/mqtt
+- espressif/network_provisioning
+- idf
+manifest_hash: 8e56d50ec6a86f2985e7751b0f1150f1f6e047c378639a998ff182097049e988
+target: esp32s3
+version: 3.0.0
