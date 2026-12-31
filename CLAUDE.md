@@ -134,7 +134,7 @@ Transitions:
 - Password input on UART0, 115200 baud: accept CR, LF or CRLF, support backspace, do not echo characters (print `*`), cap at 32 characters, ignore empty lines.
 - **Locked means silent.** Install an `esp_log_set_vprintf()` hook at the very start of `app_main` that drops everything unless the state is `UnLocked`. Only the console module may print the prompt and "wrong password" messages, using the UART driver directly.
 - Use `ESP_LOGx` everywhere in our code, never `printf`, because `printf` bypasses the hook.
-- When `UnLocked`, print a status block every second: TDS, flow, total litres, filter %, pump seconds, 5Vin, tank, both pumps, Wi-Fi/MQTT state, free heap, firmware version. Events log as they happen.
+- When `UnLocked`, print a status block every second: TDS, flow, total litres, filter %, pump seconds, 5Vin, tank, both pumps, Wi-Fi/MQTT state, OTA state (download progress or last result), free heap, firmware version. Events log as they happen.
 - The ROM boot messages before `app_main` can't be hidden this way. Set the bootloader log level to none, and **never burn eFuses** to hide the rest.
 
 ### 4.7 BOOT button (delete Wi-Fi credentials)
@@ -183,7 +183,7 @@ menuconfig choice:
 
 **Both modes**
 - On disconnect, reconnect forever with a backoff of 1, 2, 4 ... up to 30 s. Never restart the device or reopen the hotspot because Wi-Fi is down.
-- After getting an IP, sync time with SNTP (`esp_netif_sntp`) before starting MQTT, waiting at most 15 s. Anedya replaces a timestamp of 0 with server time, so send 0 if time is not synced.
+- After getting an IP, sync time with SNTP (`esp_netif_sntp`, server `time.anedya.io`) before starting MQTT, waiting at most 15 s. Anedya replaces a timestamp of 0 with server time, so send 0 if time is not synced.
 
 ## 6. Anedya Cloud
 
@@ -238,6 +238,8 @@ Send these events with `anedya_op_submit_log()`:
 ### 6.5 Limits
 Anedya documents 100 messages per second per device. On the real board (December 2026) it answered roughly the first 100 messages and then only about 1 per second, heartbeats included. So all five variables are sampled every second, and 2 s of samples with their own timestamps go out in one `submitdata` message. With the heartbeat that is about 0.7 messages per second.
 
+The server can also stop answering while the connection stays open (seen on the real board: 6 replies, then none). MQTT does not notice, so after 3 requests in a row without a reply and none in between, `cloud_task` drops the connection and esp-mqtt makes a new one. At most once a minute, backing off to 8 minutes while it stays silent.
+
 ## 7. Anedya SDK: known problems, read before using it
 
 Use component **`anedya/anedya-esp` version 0.0.16** (source: github.com/anedyaio/anedya-dev-sdk-esp-idf). These points were found by reading that source and compiling it against ESP-IDF v6.0.2 for the ESP32-S3 in December 2026.
@@ -266,16 +268,17 @@ Use component **`anedya/anedya-esp` version 0.0.16** (source: github.com/anedyai
 
 ## 8. OTA
 
-- Upload flow: Dev uploads `build/smart_ro.bin` in Anedya ("Firmware and Assets") with the asset version equal to the firmware version, then creates a deployment.
-- **Check** with `anedya_op_ota_next_req()` once after the first connection at boot, then every hour.
-- Asset version same as the running version: report `skipped`.
+- Upload flow: Dev uploads `build/smart_ro.bin` in Anedya ("Firmware and Assets") with any asset version, then creates a deployment.
+- **Status reports** are built in `cloud.c` with a `log` text, as in Anedya's own Arduino example. The SDK's `anedya_op_ota_update_status_req()` leaves it out, and the server refused that with code 4000.
+- **Check** with `anedya_op_ota_next_req()` once after the first connection at boot, then every 5 minutes (menuconfig). A check that got no reply is repeated after 15 s.
+- Install every new deployment, whatever its version (same or older too). Keep the last started deployment id in NVS (`ota_last`) and never install that one twice.
 - **Install only when both pumps are off.** If a pump is running, wait and don't report anything. Anedya keeps offering the same deployment until the device reports `start` or `skipped`.
 - When both are off, ask the control module for an OTA lock. It keeps both pumps off until the lock is released. Re-request the deployment if more than 50 minutes have passed, because the download link lasts 1 hour.
-- Steps: save `{deployment id, target version}` in NVS, report `start`, pause telemetry, download with `esp_https_ota` (certificate bundle, `buffer_size_tx = 2048` for the long URL, 10 minute limit), then restart.
+- Steps: save `{deployment id, version, target partition}` in NVS, report `start`, pause telemetry, download with `esp_https_ota` (certificate bundle, `buffer_size_tx = 2048` for the long URL, 10 minute limit), then restart.
 - Any download error: report `failure`, clear the NVS record, release the lock and carry on. No restart needed.
 - **Rollback** (`CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y`): the new firmware boots as "pending verify". It is good when the control task is running, the sensors read, and MQTT is connected with one successful heartbeat. Then call `esp_ota_mark_app_valid_cancel_rollback()` and report `success`.
 - Not good within 5 minutes: `esp_ota_mark_app_invalid_rollback_and_reboot()`. A crash or reset in that time also rolls back.
-- After a rollback, the old firmware sees the NVS record with a different target version. It reports `failure`, logs it and clears the record.
+- After a rollback, the old firmware sees that it is not running from the target partition in the NVS record. It reports `failure`, logs it and clears the record.
 - Report `success` only after verification, never before the restart.
 - Pumps work normally while the new firmware is being verified.
 
@@ -294,7 +297,7 @@ Changing this table later needs a USB flash. OTA can't change it.
 
 - Namespace `ro`. One struct blob with a version field: `pump_seconds` (uint64), `total_litres` (double), `filter_used_l` (double).
 - Save every **5 s, only if something changed**. Also save before every planned restart (provisioning, credential delete, OTA). Up to 5 s can be lost in a power cut.
-- Separate keys: `atk` (AttackAlert flag), `wrong_cnt`, `prov_log`, `del_log`, `ota_rec`.
+- Separate keys: `atk` (AttackAlert flag), `wrong_cnt`, `prov_log`, `del_log`, `ota_rec`, `ota_last`.
 - If `nvs_flash_init()` returns `NO_FREE_PAGES` or `NEW_VERSION_FOUND`, erase and re-init. That is the only allowed full erase.
 - New firmware must be able to read the older struct, because rollback can move between versions.
 
@@ -339,7 +342,7 @@ smart_ro/
 | `sensors` | 6 | 40 ms sampling, 1 s results | TDS, USB voltage, flow, 5 s NVS save |
 | `debug_console` | 4 | UART events | Password, status block |
 | `cloud` | 5 | Queue + 1 s tick | All Anedya calls |
-| `ota` | 3 | Hourly | Check and install |
+| `ota` | 3 | Every 5 min | Check and install |
 | `status_led` | 2 | 50 ms | LED patterns |
 
 - `control` never waits on a network, NVS or UART call.
@@ -360,7 +363,7 @@ smart_ro/
 | Float debounce (ms) | 1000 |
 | Filter capacity (L) | 2000 |
 | RGB LED GPIO | 48 |
-| OTA check interval (minutes) | 60 |
+| OTA check interval (minutes) | 5 |
 
 In Bypass mode, fail the build with a clear message if the SSID is empty.
 
@@ -411,7 +414,7 @@ idf.py build
 idf.py -p COMx erase-flash # first time only: also wipes saved totals and Wi-Fi
 idf.py -p COMx flash monitor
 ```
-- The firmware version is `PROJECT_VER` in the project `CMakeLists.txt`, starting at `1.0.0`. Raise it for each OTA build.
+- The firmware version is `FIRMWARE_VERSION` at the top of `main/main.c`, starting at `1.0.0`. The project `CMakeLists.txt` reads it from there into `PROJECT_VER`. Raise it for each OTA build so the logs show which one runs. OTA itself does not check it.
 - Opening the monitor resets the board, then shows the password prompt. Silence until the password is entered is correct behaviour.
 
 ## 14. Acceptance checks

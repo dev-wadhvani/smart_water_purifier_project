@@ -6,6 +6,7 @@
 #include "control_logic.h"
 #include "debug_logic.h"
 #include "led_logic.h"
+#include "link_watch.h"
 #include "log_queue.h"
 #include "nvs.h"
 #include "sensor_logic.h"
@@ -258,6 +259,37 @@ static void test_sensors(void)
     CHECK(filter_percent(0, 2000) == 100 && NEAR(filter_percent(500, 2000), 75, 1e-4));
 }
 
+static void test_link_watch(void)
+{
+    const int64_t s = 1000 * MS;
+    link_watch_t w = {0};
+    for (int i = 0; i < 10; i++) {                               // slow server, but it answers
+        link_watch_timeout(&w);
+        link_watch_timeout(&w);
+        CHECK(!link_watch_should_reconnect(&w, i * 10 * s));
+        link_watch_reply(&w);
+    }
+    int64_t t = 100 * s, last = 0;
+    const int gaps[] = {60, 120, 240, 480, 480};                 // silent for good: back off
+    for (int i = 0; i < 6; i++) {
+        for (int k = 0; k < 3; k++) {
+            CHECK(!link_watch_should_reconnect(&w, t));
+            link_watch_timeout(&w);
+        }
+        while (!link_watch_should_reconnect(&w, t)) {
+            t += s;
+        }
+        CHECK(i == 0 ? t == 100 * s : t - last == gaps[i - 1] * s);
+        CHECK(!link_watch_should_reconnect(&w, t));              // once per stall
+        last = t;
+    }
+    link_watch_timeout(&w);
+    link_watch_timeout(&w);
+    link_watch_new_link(&w);                                     // old timeouts don't count
+    link_watch_timeout(&w);
+    CHECK(!link_watch_should_reconnect(&w, t + 10000 * s));
+}
+
 static void test_log_queue(void)
 {
     static log_queue_t q;
@@ -310,6 +342,11 @@ static void test_storage(void)
     CHECK(storage_clear_ota_rec() == ESP_OK);
     CHECK(storage_set_ota_rec(&r) == ESP_OK && storage_get_ota_rec(&out) && !memcmp(&r, &out, sizeof(r)));
     CHECK(storage_clear_ota_rec() == ESP_OK && !storage_get_ota_rec(&out));
+    const uint8_t dep_a[16] = {1, 2, 3}, dep_b[16] = {1, 2, 4};
+    CHECK(!storage_is_last_deployment(dep_a));
+    CHECK(storage_set_last_deployment(dep_a) == ESP_OK);
+    CHECK(storage_is_last_deployment(dep_a) && !storage_is_last_deployment(dep_b));
+    CHECK(storage_set_last_deployment(dep_b) == ESP_OK && !storage_is_last_deployment(dep_a));
 }
 
 void app_main(void)
@@ -321,6 +358,7 @@ void app_main(void)
     test_line();
     test_led();
     test_sensors();
+    test_link_watch();
     test_log_queue();
     test_storage();
     printf("RESULT: %d checks, %d failed\n", s_checks, s_failed);

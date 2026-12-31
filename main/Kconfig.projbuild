@@ -61,6 +61,6 @@ menu "Smart RO Configuration"
     config RO_OTA_CHECK_MINUTES
         int "OTA check interval (minutes)"
         range 1 10080
-        default 60
+        default 5
 
 endmenu

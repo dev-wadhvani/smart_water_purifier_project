@@ -1,7 +1,13 @@
 cmake_minimum_required(VERSION 3.22)
 
-# Firmware version. Raise it for every OTA build.
-set(PROJECT_VER "1.0.0")
+# The firmware version is FIRMWARE_VERSION at the top of main/main.c. A change there reruns CMake.
+set(version_file ${CMAKE_CURRENT_LIST_DIR}/main/main.c)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${version_file})
+file(STRINGS ${version_file} version_line REGEX "^#define FIRMWARE_VERSION +\"[^\"]+\"")
+if(NOT version_line MATCHES "\"([^\"]+)\"")
+    message(FATAL_ERROR "main/main.c needs a line like: #define FIRMWARE_VERSION \"1.0.0\"")
+endif()
+set(PROJECT_VER "${CMAKE_MATCH_1}")
 
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 project(smart_ro)

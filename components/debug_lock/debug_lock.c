@@ -4,6 +4,7 @@
 #include <stdatomic.h>
 #include <stdio.h>
 #include <string.h>
+#include <time.h>
 
 #include "app_state.h"
 #include "debug_logic.h"
@@ -143,7 +144,14 @@ static void print_status(void)
     ESP_LOGI(TAG, "tank %s | RO pump %s, ran %lu s | tap pump %s | 5Vin %.2f V",
              app_tank_name(s.tank), s.ro_pump_on ? "ON" : "off", (unsigned long)s.pump_seconds,
              s.tap_pump_on ? "ON" : "off", s.usb_volts);
-    ESP_LOGI(TAG, "WiFi %s | MQTT %s", net_name(s.net), s.online ? "online" : "offline");
+    char clock[32] = "not set";
+    time_t t = time(NULL);
+    struct tm utc;
+    if (t > 1700000000 && gmtime_r(&t, &utc) != NULL) {
+        strftime(clock, sizeof(clock), "%Y-%m-%d %H:%M:%S UTC", &utc);
+    }
+    ESP_LOGI(TAG, "WiFi %s | MQTT %s | clock %s", net_name(s.net), s.online ? "online" : "offline", clock);
+    ESP_LOGI(TAG, "OTA: %s", s.ota);
 }
 
 static void console_task(void *arg)

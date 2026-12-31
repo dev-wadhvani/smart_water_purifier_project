@@ -21,8 +21,9 @@ typedef enum {
 
 typedef struct {
     uint8_t deployment_id[16];
-    char version[32];         // target version
-    uint8_t installed;        // 0 = downloading, 1 = image written, restart pending
+    char version[32];         // version inside the image, or of the asset while downloading
+    uint8_t installed;        // 0 = downloading, else the partition subtype the image was written to
+                              // (1 = written by firmware up to 1.0.0, which only knew the version)
 } storage_ota_rec_t;
 
 esp_err_t storage_init(void);
@@ -36,3 +37,7 @@ esp_err_t storage_set_flag(storage_flag_t flag, uint8_t value);
 bool storage_get_ota_rec(storage_ota_rec_t *out);
 esp_err_t storage_set_ota_rec(const storage_ota_rec_t *rec);
 esp_err_t storage_clear_ota_rec(void);
+
+// The last deployment that was started, kept so that the same one is never installed twice.
+bool storage_is_last_deployment(const uint8_t id[16]);
+esp_err_t storage_set_last_deployment(const uint8_t id[16]);

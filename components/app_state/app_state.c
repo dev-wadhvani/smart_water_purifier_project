@@ -2,13 +2,14 @@
 
 #include <assert.h>
 #include <stdatomic.h>
+#include <string.h>
 
 #include "freertos/FreeRTOS.h"
 
 #define MAX_LISTENERS 6
 
 static portMUX_TYPE s_mux = portMUX_INITIALIZER_UNLOCKED;
-static app_state_t s_state = {.filter_pct = 100.0f};
+static app_state_t s_state = {.filter_pct = 100.0f, .ota = "not checked yet"};
 static app_event_cb_t s_listeners[MAX_LISTENERS];
 static atomic_int s_listener_count;
 
@@ -50,6 +51,13 @@ void app_state_set_usb(float volts, bool present)
 void app_state_set_debug(debug_state_t debug) { SET(s_state.debug = debug); }
 void app_state_set_net(net_state_t net) { SET(s_state.net = net); }
 void app_state_set_online(bool online) { SET(s_state.online = online); }
+
+void app_state_set_ota(const char *text)
+{
+    char copy[sizeof(s_state.ota)] = {0};
+    strncpy(copy, text, sizeof(copy) - 1);
+    SET(memcpy(s_state.ota, copy, sizeof(copy)));
+}
 
 void app_event_listen(app_event_cb_t cb)
 {

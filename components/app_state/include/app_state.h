@@ -35,6 +35,7 @@ typedef struct {
     bool tap_pump_on;
     bool usb_present;
     bool online;          // connected to Anedya over MQTT
+    char ota[80];         // what the updater is doing, or how the last update ended
 } app_state_t;
 
 typedef enum {
@@ -64,6 +65,7 @@ void app_state_set_usb(float volts, bool present);
 void app_state_set_debug(debug_state_t debug);
 void app_state_set_net(net_state_t net);
 void app_state_set_online(bool online);
+void app_state_set_ota(const char *text);
 
 // Listeners run in the task that posts the event, sometimes the control task, so they must
 // never block, log, or touch NVS. Register before the first event is posted.

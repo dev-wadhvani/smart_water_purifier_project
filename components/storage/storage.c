@@ -12,6 +12,7 @@ static const char *TAG = "storage";
 #define NS           "ro"
 #define KEY_COUNTERS "counters"
 #define KEY_OTA      "ota_rec"
+#define KEY_OTA_LAST "ota_last"
 
 // Only ever append fields here and raise the version. A rollback can make old firmware read a
 // newer blob and the other way round, so both sides just use the part they know.
@@ -152,4 +153,20 @@ esp_err_t storage_clear_ota_rec(void)
     }
     esp_err_t err = nvs_erase_key(s_nvs, KEY_OTA);
     return err == ESP_ERR_NVS_NOT_FOUND ? ESP_OK : commit(err, KEY_OTA);
+}
+
+bool storage_is_last_deployment(const uint8_t id[16])
+{
+    uint8_t last[16];
+    size_t len = sizeof(last);
+    return s_ready && nvs_get_blob(s_nvs, KEY_OTA_LAST, last, &len) == ESP_OK && len == sizeof(last) &&
+           memcmp(last, id, sizeof(last)) == 0;
+}
+
+esp_err_t storage_set_last_deployment(const uint8_t id[16])
+{
+    if (!s_ready) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    return commit(nvs_set_blob(s_nvs, KEY_OTA_LAST, id, 16), KEY_OTA_LAST);
 }

@@ -9,6 +9,10 @@
 #include "status_led.h"
 #include "storage.h"
 
+// ===== Firmware version =====
+// Raise it for every OTA build. CMakeLists.txt reads this line, so keep its form. 31 characters at most.
+#define FIRMWARE_VERSION        "1.0.7"
+
 // ===== Device credentials =====
 #define ANEDYA_CONNECTION_KEY   "e69c11b9c9c6a209d1034ea4333bbbce"
 #define ANEDYA_DEVICE_ID        "b357ea14-d2ba-4922-b4df-b1ebd42a41b3"   // Physical Device ID

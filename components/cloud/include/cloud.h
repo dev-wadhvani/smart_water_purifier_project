@@ -23,7 +23,7 @@ typedef struct {
     const char *url;                      // valid until the next cloud_ota_next()
 } cloud_deployment_t;
 
-typedef enum { CLOUD_OTA_START, CLOUD_OTA_SUCCESS, CLOUD_OTA_FAILURE, CLOUD_OTA_SKIPPED } cloud_ota_status_t;
+typedef enum { CLOUD_OTA_START, CLOUD_OTA_SUCCESS, CLOUD_OTA_FAILURE } cloud_ota_status_t;
 
 // For the ota task only. They wait for the reply, 25 s at most.
 // ESP_ERR_INVALID_RESPONSE: the server said no. Any other error: no reply, try again later.

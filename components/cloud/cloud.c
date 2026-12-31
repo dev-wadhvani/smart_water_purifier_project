@@ -18,7 +18,9 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
+#include "link_watch.h"
 #include "log_queue.h"
+#include "mqtt_client.h"
 #include "storage.h"
 #include "telemetry_json.h"
 
@@ -75,6 +77,8 @@ static unsigned s_dropped;       // telemetry values not sent because no entry w
 static const char *s_key, *s_device_id;
 static atomic_bool s_net_ready, s_connected, s_paused, s_heartbeat_ok;
 static atomic_uint s_link_epoch;         // goes up on every connect and disconnect
+static atomic_uint s_mqtt_received;      // messages from the server, whether understood or not
+static link_watch_t s_watch;
 
 // ---------------------------------------------------------------- ValueStore
 
@@ -182,6 +186,11 @@ static void on_disconnect(anedya_context_t ctx)      // also called for every fa
     }
 }
 
+static void on_mqtt_data(void *arg, esp_event_base_t base, int32_t id, void *data)    // in the MQTT task
+{
+    atomic_fetch_add(&s_mqtt_received, 1);
+}
+
 // Milliseconds since 1970 for a moment given as uptime. 0 = clock not set, the server fills it in.
 static uint64_t epoch_ms(int64_t uptime_us)
 {
@@ -226,24 +235,49 @@ static const char *value_text(int index, int value)
     return index == VALUE_TANK ? app_tank_name(value) : app_debug_name(value);
 }
 
-// The SDK sends one variable per message, so this one is built here and sent the way the SDK does it.
-static anedya_err_t send_batch(entry_t *e)
+static char s_body[1200];
+
+// For the two messages built here: telemetry, because the SDK sends one variable per message, and
+// the OTA status, because the SDK leaves out the log text and the server refused it (code 4000).
+static anedya_err_t open_txn(entry_t *e)
 {
-    static char topic[100], body[1200];
     if (s_client.is_connected == 0) {
         return ANEDYA_ERR_NOT_CONNECTED;
     }
-    e->txn._op = ANEDYA_OP_SUBMIT_DATA;
-    anedya_err_t err = _anedya_txn_register(&s_client, &e->txn);
+    e->txn._op = ANEDYA_OP_SUBMIT_DATA;        // plain success or error reply
+    return _anedya_txn_register(&s_client, &e->txn);
+}
+
+static anedya_err_t publish_body(const char *endpoint, int len)
+{
+    static char topic[100];
+    if (len < 0 || len >= sizeof(s_body)) {
+        return ANEDYA_ERR;
+    }
+    int topic_len = snprintf(topic, sizeof(topic), "$anedya/device/%s/%s/json", s_config._device_id_str, endpoint);
+    return anedya_interface_mqtt_publish(s_client.mqtt_client, topic, topic_len, s_body, len, 0, 0);
+}
+
+static anedya_err_t send_batch(entry_t *e)
+{
+    anedya_err_t err = open_txn(e);
     if (err != ANEDYA_OK) {
         return err;
     }
-    int len = telemetry_json(body, sizeof(body), e->txn.desc, s_batch, s_batch_count);
-    if (len < 0) {
-        return ANEDYA_ERR;
+    return publish_body("submitdata", telemetry_json(s_body, sizeof(s_body), e->txn.desc, s_batch, s_batch_count));
+}
+
+static anedya_err_t send_ota_status(entry_t *e)
+{
+    anedya_err_t err = open_txn(e);
+    if (err != ANEDYA_OK) {
+        return err;
     }
-    int topic_len = snprintf(topic, sizeof(topic), "$anedya/device/%s/submitdata/json", s_config._device_id_str);
-    return anedya_interface_mqtt_publish(s_client.mqtt_client, topic, topic_len, body, len, 0, 0);
+    char id[37];
+    _anedya_uuid_marshal(s_op.id, id);
+    return publish_body("ota/updateStatus", snprintf(s_body, sizeof(s_body),
+        "{\"reqId\":\"%d\",\"deploymentId\":\"%s\",\"status\":\"%s\",\"log\":\"running fw %s\"}",
+        e->txn.desc, id, s_op.status, esp_app_get_description()->version));
 }
 
 static anedya_err_t sdk_send(entry_t *e, uint64_t ts)
@@ -263,10 +297,8 @@ static anedya_err_t sdk_send(entry_t *e, uint64_t ts)
         memset(&s_ota_next, 0, sizeof(s_ota_next));
         e->txn.response = &s_ota_next.resp;
         return anedya_op_ota_next_req(&s_client, &e->txn);
-    case TXN_OTA_STATUS: {
-        anedya_req_ota_update_status_t req = {.status = s_op.status, .deployment_id = &s_op.id};
-        return anedya_op_ota_update_status_req(&s_client, &e->txn, &req);
-    }
+    case TXN_OTA_STATUS:
+        return send_ota_status(e);
     }
     return ANEDYA_ERR;
 }
@@ -327,7 +359,7 @@ static void finish(entry_t *e, result_t result)
         }
     }
     if (result == RESULT_REJECTED) {
-        ESP_LOGW(TAG, "server refused kind %d, code %d", e->kind, e->txn._op_err);
+        ESP_LOGW(TAG, "server refused kind %d, code %d: %.200s", e->kind, e->txn._op_err, e->txn._rxbody);
     }
     switch (e->kind) {
     case TXN_TELEMETRY:
@@ -381,9 +413,13 @@ static void reap(bool link_changed)
         if (e->state == ENTRY_BUSY) {
             if (atomic_load(&e->done)) {
                 e->state = ENTRY_COOLING;
+                link_watch_reply(&s_watch);
                 finish(e, e->txn.is_success ? RESULT_OK : RESULT_REJECTED);
             } else if (link_changed || now - e->started > TXN_TIMEOUT_US) {
                 e->state = ENTRY_COOLING;
+                if (!link_changed) {
+                    link_watch_timeout(&s_watch);
+                }
                 finish(e, RESULT_NO_REPLY);
             }
         } else if (e->state == ENTRY_COOLING) {
@@ -404,8 +440,8 @@ static void report_stats(void)
     for (int i = 0; i < s_entry_count; i++) {
         count[s_entries[i].state]++;
     }
-    ESP_LOGI(TAG, "entries: %d free, %d waiting, %d held | %u values dropped",
-             count[ENTRY_FREE], count[ENTRY_BUSY], count[ENTRY_COOLING], s_dropped);
+    ESP_LOGI(TAG, "entries: %d free, %d waiting, %d held | %u values dropped | %u messages received",
+             count[ENTRY_FREE], count[ENTRY_BUSY], count[ENTRY_COOLING], s_dropped, atomic_load(&s_mqtt_received));
     for (int k = 0; k < TXN_KINDS; k++) {
         if (s_stats[k].ok + s_stats[k].refused + s_stats[k].no_reply > 0) {
             ESP_LOGI(TAG, "  %s: %u ok, %u refused, %u no reply, slowest %d ms", names[k],
@@ -538,12 +574,25 @@ static bool client_start(void)
         err = anedya_client_init(&s_config, &s_client);
     }
     if (err == ANEDYA_OK) {
+        esp_mqtt_client_register_event(*(esp_mqtt_client_handle_t *)s_client.mqtt_client, MQTT_EVENT_DATA,
+                                       on_mqtt_data, NULL);
         err = anedya_client_connect(&s_client);     // esp-mqtt reconnects by itself afterwards
     }
     if (err != ANEDYA_OK) {
         ESP_LOGE(TAG, "Anedya client did not start: %s", anedya_err_to_name(err));
     }
     return err == ANEDYA_OK;
+}
+
+// The server can stop answering while the connection stays open, and even MQTT pings still work.
+// Nothing but a new connection helps, and esp-mqtt makes one by itself about 10 s after this.
+static void drop_dead_link(int64_t now)
+{
+    if (link_watch_should_reconnect(&s_watch, now)) {
+        ESP_LOGW(TAG, "server stopped answering, %u messages received so far, reconnecting",
+                 atomic_load(&s_mqtt_received));
+        esp_mqtt_client_disconnect(*(esp_mqtt_client_handle_t *)s_client.mqtt_client);
+    }
 }
 
 static void cloud_task(void *arg)
@@ -567,6 +616,7 @@ static void cloud_task(void *arg)
         reap(link_changed);
 
         if (link_changed) {
+            link_watch_new_link(&s_watch);
             bool was_online = online;
             online = atomic_load(&s_connected);
             s_batch_count = 0;
@@ -597,6 +647,7 @@ static void cloud_task(void *arg)
         if (!online) {
             continue;
         }
+        drop_dead_link(now);
         app_state_t s;
         app_state_get(&s);
         send_values(&s, now);
@@ -708,7 +759,6 @@ esp_err_t cloud_ota_report(const uint8_t deployment_id[16], cloud_ota_status_t s
         [CLOUD_OTA_START] = ANEDYA_OTA_STATUS_START,
         [CLOUD_OTA_SUCCESS] = ANEDYA_OTA_STATUS_SUCCESS,
         [CLOUD_OTA_FAILURE] = ANEDYA_OTA_STATUS_FAILURE,
-        [CLOUD_OTA_SKIPPED] = ANEDYA_OTA_STATUS_SKIPPED,
     };
     memcpy(s_op.id, deployment_id, sizeof(s_op.id));
     s_op.status = names[status];

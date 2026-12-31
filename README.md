@@ -61,9 +61,11 @@ After 5 wrong passwords the state is `AttackAlert!!`. Only the correct password 
 
 ## Over-the-air update
 
-1. Raise `PROJECT_VER` in `CMakeLists.txt` and build.
-2. In Anedya, upload `build/smart_ro.bin` with the **asset version equal to `PROJECT_VER`**. The device refuses a mismatch.
-3. Create a deployment. The device checks at boot and every hour, waits until both pumps are off, installs and restarts.
+1. Raise `FIRMWARE_VERSION` at the top of `main/main.c` and build.
+2. In Anedya, upload `build/smart_ro.bin` with any asset version. The device installs every new deployment, even with the same or an older version. Each deployment is tried once.
+3. Create a deployment. The device checks at boot and every 5 minutes, waits until both pumps are off, installs and restarts.
+
+Anedya offers the **oldest** open deployment first, so abort old ones before creating a new one. Otherwise the device installs the old file first. The `fw` line in the console shows the version inside the file, which can differ from the asset version typed in Anedya. The console locks again after the restart; once unlocked, its `OTA:` line shows how the last update ended.
 
 The new firmware has 5 minutes to get online and send a heartbeat. If it does not, or if it crashes or loses power in that time, the old version comes back and `failure` is reported.
 

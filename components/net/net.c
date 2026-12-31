@@ -180,7 +180,7 @@ static void start_sntp(void)
     if (started) {
         return;                // it keeps itself in sync from now on
     }
-    esp_sntp_config_t cfg = ESP_NETIF_SNTP_DEFAULT_CONFIG("pool.ntp.org");
+    esp_sntp_config_t cfg = ESP_NETIF_SNTP_DEFAULT_CONFIG("time.anedya.io");
     cfg.sync_cb = on_time_sync;
     esp_err_t err = esp_netif_sntp_init(&cfg);
     if (err != ESP_OK) {
